@@ -38,7 +38,9 @@ abstract class PacketHandler {
       thread.addScheduledTask(new Runnable {
         override def run(): Unit = {
           process(data, player)
-          data.release()
+
+          if (data.refCnt() > 0)
+            data.release()
         }
       })
     }
