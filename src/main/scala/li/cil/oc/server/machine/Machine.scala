@@ -102,6 +102,10 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
 
   private var message: Option[String] = None // For error messages.
 
+  private var lastCrash = 0L // Last world tick we crashed at
+
+  private var startAttempts = 0L // How many attempts we've tried to start the machine
+
   private var cost = Settings.get.computerCost * Settings.get.tickFrequency
 
   private val maxSignalQueueSize = Settings.get.maxSignalQueueSize
@@ -300,6 +304,9 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
 
   override def crash(message: String): Boolean = {
     this.message = Option(message)
+    this.lastCrash = host.world.getTotalWorldTime
+    this.startAttempts = this.startAttempts + 1
+
     state.synchronized {
       val result = stop()
       if (state.top == Machine.State.Stopping) {
@@ -327,6 +334,12 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
         OpenComputers.log.warn("Trying to push signal with an unsupported argument of type " + arg.getClass.getName)
         null
     }
+  }
+
+  private def getWaitTimeBackoff: Long = {
+    val pow = Math.pow(2, startAttempts).toLong
+    val rand = host.world.rand.nextInt(600)
+    Math.min(pow + rand, 72000)
   }
 
   override def signal(name: String, args: AnyRef*): Boolean = {
@@ -493,7 +506,11 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
 
   override val canUpdate = true
 
-  override def update(): Unit = if (state.synchronized(state.top != Machine.State.Stopped)) {
+  override def update(): Unit = {
+    if (state.synchronized(state.top == Machine.State.Stopped)) {
+      if (message.isEmpty || message.get != "gui.Error.NoEnergy") return
+    }
+
     // Add components that were added since the last update to the actual list
     // of components if we can see them. We use this delayed approach to avoid
     // issues with components that have a visibility lower than their
@@ -512,8 +529,10 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
     }
 
     // Update world time for time() and uptime().
-    worldTime = host.world.getWorldTime
-    uptime += 1
+    if (state.synchronized(state.top != Machine.State.Stopped)) {
+      worldTime = host.world.getWorldTime
+      uptime += 1
+    }
 
     if (remainIdle > 0) {
       remainIdle -= 1
@@ -581,6 +600,9 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
           state.pop()
           switchTo(state.top) // Trigger execution if necessary.
         }
+      // Attempt to restart if we just crashed and have enough power
+      case Machine.State.Stopped if (host.world.getTotalWorldTime - lastCrash > getWaitTimeBackoff) && node.tryChangeBuffer(-cost) =>
+        start()
       // Perform a synchronized call (message sending).
       case Machine.State.SynchronizedCall =>
         // We switch into running state, since we'll behave as though the call
@@ -895,9 +917,7 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
   private def init(): Boolean = {
     onHostChanged()
     if (architecture == null) return false
-
-    // Reset error state.
-    message = None
+    var result = false
 
     // Clear any left-over signals from a previous run.
     signals.clear()
@@ -909,14 +929,21 @@ class Machine(val host: MachineHost) extends AbstractManagedEnvironment with mac
     }
 
     try {
-      return architecture.initialize()
+      result = architecture.initialize()
+
+      // Reset error state.
+      if (result) {
+        message = None
+        lastCrash = 0L
+        startAttempts = 0L
+      }
     }
     catch {
       case ex: Throwable =>
         OpenComputers.log.warn("Failed initializing computer.", ex)
         close()
     }
-    false
+    result
   }
 
   def tryClose(): Boolean =
