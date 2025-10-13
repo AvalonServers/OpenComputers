@@ -20,7 +20,7 @@ import net.minecraftforge.fml.common._
 import scala.collection.JavaConversions
 
 trait AppliedEnergistics2 extends Common with IGridHost {
-  private def useAppliedEnergistics2Power() = isServer && Mods.AppliedEnergistics2.isModAvailable
+  private def useAppliedEnergistics2Power() = false // VERTEX: Override for DFH
 
   // 'Manual' lazy val, because lazy vals mess up the class loader, leading to class not found exceptions.
   private var node: Option[AnyRef] = None
