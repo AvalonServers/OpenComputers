@@ -6,6 +6,7 @@ import li.cil.oc.api.Network
 import li.cil.oc.api.driver.DeviceInfo
 import li.cil.oc.api.driver.DeviceInfo.DeviceAttribute
 import li.cil.oc.api.driver.DeviceInfo.DeviceClass
+import li.cil.oc.api.internal.TextBuffer.ColorDepth
 import li.cil.oc.api.machine.{Arguments, Callback, Context, LimitReachedException}
 import li.cil.oc.api.network._
 import li.cil.oc.api.prefab
@@ -319,7 +320,14 @@ class GraphicsCard(val tier: Int) extends AbstractManagedEnvironment with Device
         else {
           (oldValue, Unit)
         }
-      s.setBackgroundColor(color, args.optBoolean(1, false))
+
+      val palette = args.optBoolean(1, false)
+      val depth = ColorDepth.values.apply(math.min(maxDepth.ordinal, s.getColorDepth.ordinal))
+      if (palette && depth != ColorDepth.FourBit) {
+        return result(Unit, "palette mode not supported for color depth")
+      }
+
+      s.setBackgroundColor(color, palette)
       result(oldColor, oldIndex)
     })
   }
@@ -343,7 +351,14 @@ class GraphicsCard(val tier: Int) extends AbstractManagedEnvironment with Device
         else {
           (oldValue, Unit)
         }
-      s.setForegroundColor(color, args.optBoolean(1, false))
+
+      val palette = args.optBoolean(1, false)
+      val depth = ColorDepth.values.apply(math.min(maxDepth.ordinal, s.getColorDepth.ordinal))
+      if (palette && depth != ColorDepth.FourBit) {
+        return result(Unit, "palette mode not supported for color depth")
+      }
+
+      s.setForegroundColor(color, palette)
       result(oldColor, oldIndex)
     })
   }
