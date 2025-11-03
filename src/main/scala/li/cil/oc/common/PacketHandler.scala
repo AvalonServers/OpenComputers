@@ -52,7 +52,7 @@ abstract class PacketHandler {
     // server like this). Just spam the log a bit... ;)
     var stream: InputStream = null
     try {
-      stream = new ByteBufInputStream(data)
+      stream = new ByteBufInputStream(data, true)
       if (stream.read() != 0) stream = new InflaterInputStream(stream)
       dispatch(new PacketParser(stream, player))
     } catch {
@@ -61,10 +61,6 @@ abstract class PacketHandler {
     } finally {
       if (stream != null) {
         stream.close()
-      }
-      // #3703 - neither 1.7.10 nor 1.12.2 release the packet ByteBuf by themselves
-      if (data != null && data.refCnt() > 0) {
-        data.release();
       }
     }
 
