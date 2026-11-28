@@ -12,6 +12,7 @@ import net.minecraft.tileentity.TileEntity;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 // This class contains actual implementations of methods injected into tile
 // entities marked as simple components using the SimpleComponent interface.
@@ -23,6 +24,12 @@ public final class StaticSimpleEnvironment {
     }
 
     private static final Map<Environment, Node> nodes = new HashMap<Environment, Node>();
+
+    // The saved state of nodes whose chunk unloaded. Minecraft saves a chunk after calling
+    // onChunkUnload on its tile entities, and the save used to create a fresh node with a new
+    // address: every unload gave the component a new address, computers that had seen the
+    // old one kept it as a ghost entry, and the fresh node was never removed from the map.
+    private static final Map<Environment, NBTTagCompound> unloadedNodes = new WeakHashMap<Environment, NBTTagCompound>();
 
     public static Node node(final SimpleComponentImpl self) {
         // Save ourselves the lookup time in the hash map and avoid mixing in
@@ -39,10 +46,16 @@ public final class StaticSimpleEnvironment {
                 node.remove();
             }
         } else if (!nodes.containsKey(self)) {
-            nodes.put(self, Network.
+            final Node node = Network.
                     newNode(self, Visibility.Network).
                     withComponent(name).
-                    create());
+                    create();
+            // A tile entity that comes back without being read again keeps its address.
+            final NBTTagCompound unloaded = unloadedNodes.remove(self);
+            if (unloaded != null) {
+                node.load(unloaded);
+            }
+            nodes.put(self, node);
         }
         return nodes.get(self);
     }
@@ -54,19 +67,21 @@ public final class StaticSimpleEnvironment {
 
     public static void invalidate(final SimpleComponentImpl self) {
         self.invalidate_OpenComputers();
-        final Node node = node(self);
+        unloadedNodes.remove(self);
+        final Node node = nodes.remove(self);
         if (node != null) {
             node.remove();
-            nodes.remove(self);
         }
     }
 
     public static void onChunkUnload(final SimpleComponentImpl self) {
         self.onChunkUnload_OpenComputers();
-        final Node node = node(self);
+        final Node node = nodes.remove(self);
         if (node != null) {
+            final NBTTagCompound nodeNbt = new NBTTagCompound();
+            node.save(nodeNbt);
+            unloadedNodes.put(self, nodeNbt);
             node.remove();
-            nodes.remove(self);
         }
     }
 
@@ -80,6 +95,11 @@ public final class StaticSimpleEnvironment {
 
     public static NBTTagCompound writeToNBT(final SimpleComponentImpl self, NBTTagCompound nbt) {
         nbt = self.writeToNBT_OpenComputers(nbt);
+        final NBTTagCompound unloaded = unloadedNodes.get(self);
+        if (unloaded != null && !nodes.containsKey(self)) {
+            nbt.setTag("oc:node", unloaded.copy());
+            return nbt;
+        }
         final Node node = node(self);
         if (node != null) {
             final NBTTagCompound nodeNbt = new NBTTagCompound();
